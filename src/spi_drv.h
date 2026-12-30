@@ -12,6 +12,7 @@
 #define SPI_Drv_h
 
 #include <inttypes.h>
+#include <stddef.h>
 #include "spi_types.h"
 
 #define SPI_START_CMD_DELAY 10
@@ -50,6 +51,23 @@ public:
   static int waitResponseData8(uint8_t cmd, uint8_t* param, uint8_t* param_len);
   static int waitResponseData16(uint8_t cmd, uint8_t* param, uint16_t* param_len);
   static int waitResponse(uint8_t cmd, uint8_t* numParamRead, uint8_t** params, uint8_t maxNumParams);
+
+  // Opt-in readers. Capacities are bytes; lengths/counts are zero on failure.
+  // For a single command parameter, numParam must be PARAM_NUMS_1.
+  static int waitResponseCmdBounded(uint8_t cmd, uint8_t numParam, uint8_t* param,
+                                    uint8_t* param_len, size_t param_capacity);
+  static int waitResponseData8Bounded(uint8_t cmd, uint8_t* param,
+                                      uint8_t* param_len, size_t param_capacity);
+  static int waitResponseData16Bounded(uint8_t cmd, uint8_t* param,
+                                       uint16_t* param_len, size_t param_capacity);
+  // Binary parameters: one capacity per tParam, no terminator.
+  static int waitResponseParamsBounded(uint8_t cmd, uint8_t numParam, tParam* params,
+                                       const size_t* param_capacities);
+  // String parameters: each capacity includes space for a trailing NUL.
+  static int waitResponseBounded(uint8_t cmd, uint8_t* numParamRead,
+                                 uint8_t** params, const size_t* param_capacities,
+                                 uint8_t maxNumParams);
+
   static void sendParam(const uint8_t* param, uint8_t param_len, uint8_t lastParam = NO_LAST_PARAM);
   static void sendParamNoLen(const uint8_t* param, size_t param_len, uint8_t lastParam = NO_LAST_PARAM);
   static void sendParamLen8(const uint8_t param_len);
