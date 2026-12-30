@@ -213,6 +213,137 @@ void SpiDrv::getParam(uint8_t* param) {
   DELAY_TRANSFER();
 }
 
+namespace {
+bool readReplyHeader(uint8_t cmd, uint8_t& count) {
+  // waitSpiChar also returns -1 for an error reply.
+  if (SpiDrv::waitSpiChar(START_CMD) != 1 ||
+      uint8_t(SpiDrv::readChar()) != (cmd | REPLY_FLAG)) {
+    return false;
+  }
+  count = SpiDrv::readChar();
+  return true;
+}
+
+bool readPayload(uint8_t* dst, size_t capacity, uint16_t length) {
+  const bool fits = length <= capacity && (dst != NULL || length == 0);
+  // Consume even an oversized payload, but never copy a partial parameter.
+  for (uint16_t i = 0; i < length; ++i) {
+    const uint8_t value = SpiDrv::readChar();
+    if (fits) {
+      dst[i] = value;
+    }
+  }
+  return fits;
+}
+
+template <typename Length>
+int readSingleReply(uint8_t cmd, uint8_t* dst, Length* length, size_t capacity) {
+  if (length == NULL) {
+    return 0;
+  }
+  *length = 0;
+  uint8_t count;
+  if (!readReplyHeader(cmd, count) || count != 1) {
+    return 0;
+  }
+
+  Length size = SpiDrv::readParamLen8();
+  if (sizeof(Length) == 2) {
+    // The wire length is big-endian. Read the high byte first.
+    size = (uint16_t(size) << 8) | SpiDrv::readParamLen8();
+  }
+  const bool fits = readPayload(dst, capacity, size);
+  if (uint8_t(SpiDrv::readChar()) != END_CMD || !fits) {
+    return 0;
+  }
+  *length = size;
+  return 1;
+}
+}  // namespace
+
+int SpiDrv::waitResponseCmdBounded(uint8_t cmd, uint8_t numParam, uint8_t* param,
+                                   uint8_t* param_len, size_t param_capacity) {
+  if (numParam != 1) {
+    if (param_len != NULL) {
+      *param_len = 0;
+    }
+    return 0;
+  }
+  return readSingleReply(cmd, param, param_len, param_capacity);
+}
+
+int SpiDrv::waitResponseData8Bounded(uint8_t cmd, uint8_t* param,
+                                     uint8_t* param_len, size_t param_capacity) {
+  return readSingleReply(cmd, param, param_len, param_capacity);
+}
+
+int SpiDrv::waitResponseData16Bounded(uint8_t cmd, uint8_t* param,
+                                      uint16_t* param_len, size_t param_capacity) {
+  return readSingleReply(cmd, param, param_len, param_capacity);
+}
+
+int SpiDrv::waitResponseParamsBounded(uint8_t cmd, uint8_t numParam, tParam* params,
+                                      const size_t* param_capacities) {
+  if (params == NULL) {
+    return 0;
+  }
+  for (uint8_t i = 0; i < numParam; ++i) {
+    params[i].paramLen = 0;
+  }
+  uint8_t count;
+  if (param_capacities == NULL || !readReplyHeader(cmd, count)) {
+    return 0;
+  }
+  bool valid = count != 0 && count == numParam;
+  for (uint8_t i = 0; i < count; ++i) {
+    const uint8_t length = readParamLen8();
+    if (!valid) {
+      readPayload(NULL, 0, length);
+    } else {
+      valid = readPayload((uint8_t*)params[i].param, param_capacities[i], length);
+      if (valid) {
+        params[i].paramLen = length;
+      }
+    }
+  }
+  if (uint8_t(readChar()) != END_CMD || !valid) {
+    for (uint8_t i = 0; i < numParam; ++i) {
+      params[i].paramLen = 0;
+    }
+    return 0;
+  }
+  return 1;
+}
+
+int SpiDrv::waitResponseBounded(uint8_t cmd, uint8_t* numParamRead,
+                                uint8_t** params, const size_t* param_capacities,
+                                uint8_t maxNumParams) {
+  if (numParamRead == NULL) {
+    return 0;
+  }
+  *numParamRead = 0;
+  uint8_t count;
+  if (params == NULL || param_capacities == NULL || !readReplyHeader(cmd, count)) {
+    return 0;
+  }
+  bool valid = count != 0 && count <= maxNumParams;
+  for (uint8_t i = 0; i < count; ++i) {
+    const uint8_t length = readParamLen8();
+    if (!valid || params[i] == NULL || length >= param_capacities[i]) {
+      readPayload(NULL, 0, length);
+      valid = false;
+    } else {
+      readPayload(params[i], param_capacities[i], length);
+      params[i][length] = 0;
+    }
+  }
+  if (uint8_t(readChar()) != END_CMD || !valid) {
+    return 0;
+  }
+  *numParamRead = count;
+  return 1;
+}
+
 int SpiDrv::waitResponseCmd(uint8_t cmd, uint8_t numParam, uint8_t* param, uint8_t* param_len) {
   char _data = 0;
   int ii = 0;
